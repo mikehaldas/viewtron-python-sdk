@@ -1,9 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 — 2026-12-31
 
-Parser fixes for NVR-forwarded posts and camera-direct LPR. Package
-version stays 1.4.1. This is not a release.
+Parser fixes for NVR-forwarded posts and camera-direct LPR.
 
 ### Added
 
