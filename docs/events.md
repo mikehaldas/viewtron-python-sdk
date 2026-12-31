@@ -2,8 +2,11 @@
 
 * [viewtron.events](#viewtron.events)
   * [APIpost](#viewtron.events.APIpost)
+    * [get\_ip\_address](#viewtron.events.APIpost.get_ip_address)
+    * [get\_channel\_id](#viewtron.events.APIpost.get_channel_id)
     * [get\_alarm\_description](#viewtron.events.APIpost.get_alarm_description)
     * [get\_target\_types](#viewtron.events.APIpost.get_target_types)
+    * [get\_target\_type](#viewtron.events.APIpost.get_target_type)
     * [get\_time\_stamp\_formatted](#viewtron.events.APIpost.get_time_stamp_formatted)
     * [get\_time\_stamp](#viewtron.events.APIpost.get_time_stamp)
     * [get\_ip\_cam](#viewtron.events.APIpost.get_ip_cam)
@@ -19,7 +22,12 @@
   * [FaceDetectionImages](#viewtron.events.FaceDetectionImages)
   * [LPR](#viewtron.events.LPR)
     * [get\_plate\_group](#viewtron.events.LPR.get_plate_group)
+    * [get\_plate\_color](#viewtron.events.LPR.get_plate_color)
   * [APIpostV2](#viewtron.events.APIpostV2)
+    * [get\_ip\_address](#viewtron.events.APIpostV2.get_ip_address)
+    * [get\_event\_id](#viewtron.events.APIpostV2.get_event_id)
+    * [get\_target\_id](#viewtron.events.APIpostV2.get_target_id)
+    * [get\_target\_type](#viewtron.events.APIpostV2.get_target_type)
     * [get\_source\_image\_bytes](#viewtron.events.APIpostV2.get_source_image_bytes)
     * [get\_target\_image\_bytes](#viewtron.events.APIpostV2.get_target_image_bytes)
   * [VehicleLPR](#viewtron.events.VehicleLPR)
@@ -99,6 +107,34 @@ face attributes, etc.).
 
   Do not instantiate directly. Use ``ViewtronEvent(xml)`` instead.
 
+<a id="viewtron.events.APIpost.get_ip_address"></a>
+
+#### get\_ip\_address
+
+```python
+def get_ip_address()
+```
+
+Returns the camera IP address.
+
+``set_ip_address()`` wins when the application has set a value.
+Otherwise the address is taken from the post XML when present
+(``ipAddress``, ``ip``, or ``deviceInfo/ip``). If neither is
+available the result is ``"Unknown"``.
+
+<a id="viewtron.events.APIpost.get_channel_id"></a>
+
+#### get\_channel\_id
+
+```python
+def get_channel_id()
+```
+
+Returns the camera channel id from the post.
+
+Direct camera posts carry ``channelId`` on the config element.
+Returns an empty string when the element is absent.
+
 <a id="viewtron.events.APIpost.get_alarm_description"></a>
 
 #### get\_alarm\_description
@@ -117,7 +153,27 @@ Returns human-readable event description (e.g., "License Plate Detection").
 def get_target_types()
 ```
 
-Returns supported target types from the camera (person, car, motor).
+Returns the camera's supported target-type capability list.
+
+Older firmware sends this as a comma-separated code list such as
+``"1,2,4"``. This is not the type detected in the current event.
+Use ``get_target_type()`` for the detected type.
+
+<a id="viewtron.events.APIpost.get_target_type"></a>
+
+#### get\_target\_type
+
+```python
+def get_target_type()
+```
+
+Returns the detected target type from this event, if present.
+
+Camera-direct posts put the detected type on the target crop.
+Older firmware uses a numeric code (``1`` person, ``2`` car,
+``4`` bike). Current LPR firmware may send a word such as
+``car``. Returns an empty string when the post has no detected
+type.
 
 <a id="viewtron.events.APIpost.get_time_stamp_formatted"></a>
 
@@ -204,6 +260,9 @@ def source_image_exists()
 
 Returns True if the event contains an overview/scene image.
 
+Placeholder fixture text such as ``BASE64_JPEG_OVERVIEW_IMAGE``
+does not count as an image.
+
 **Returns**:
 
 - `bool` - True if a base64-encoded overview image is available.
@@ -217,6 +276,9 @@ def target_image_exists()
 ```
 
 Returns True if the event contains a target crop image.
+
+Placeholder fixture text such as ``BASE64_JPEG_PLATE_CROP`` does
+not count as an image.
 
 **Returns**:
 
@@ -341,6 +403,10 @@ HTTP POST XML.
 - `vehicle_model` _str or None_ - ``carAttr/model`` when present.
 - `plate_list` _str or None_ - ``whiteList``, ``blackList``,
   ``temporaryList``, ``strangerList``, or None.
+- `plate_color` _str or None_ - Raw ``plateColor`` value. Current
+  firmware stores a numeric code in the ``count`` attribute
+  (for example ``"3"``). The code-to-color mapping is not
+  documented, so the raw value is kept.
   
 
 **Example**:
@@ -376,6 +442,22 @@ The application decides what each group means.
   - "" (empty) — plate is not in the database, or temporary plate
   with an expired date range
 
+<a id="viewtron.events.LPR.get_plate_color"></a>
+
+#### get\_plate\_color
+
+```python
+def get_plate_color()
+```
+
+Returns the raw IPC plate color value.
+
+Current firmware sends a numeric code in ``plateColor``'s
+``count`` attribute, not a color name. The mapping from that
+code to a color is not documented, so this method returns the
+raw value (for example ``"3"``). Returns an empty string when
+the field is absent.
+
 <a id="viewtron.events.APIpostV2"></a>
 
 ## APIpostV2 Objects
@@ -392,6 +474,52 @@ Base class for NVR v2.0 HTTP Posts.
   as ``"2.0.0"`` or ``"2.1.0"``.
 - `format` _str_ - ``"v2"`` when ``config_version`` starts with ``2``,
   otherwise ``"v1"``.
+
+<a id="viewtron.events.APIpostV2.get_ip_address"></a>
+
+#### get\_ip\_address
+
+```python
+def get_ip_address()
+```
+
+Returns the NVR or camera IP address.
+
+``set_ip_address()`` wins when the application has set a value.
+Otherwise the address is taken from ``deviceInfo/ip`` in the
+post. If neither is available the result is ``"Unknown"``.
+
+<a id="viewtron.events.APIpostV2.get_event_id"></a>
+
+#### get\_event\_id
+
+```python
+def get_event_id()
+```
+
+Returns the NVR event id from ``eventInfo``, or empty string.
+
+<a id="viewtron.events.APIpostV2.get_target_id"></a>
+
+#### get\_target\_id
+
+```python
+def get_target_id()
+```
+
+Returns the detected target id, or empty string.
+
+<a id="viewtron.events.APIpostV2.get_target_type"></a>
+
+#### get\_target\_type
+
+```python
+def get_target_type()
+```
+
+Returns the detected target type word, such as ``person`` or ``car``.
+
+Returns an empty string when the post has no target type.
 
 <a id="viewtron.events.APIpostV2.get_source_image_bytes"></a>
 
@@ -454,6 +582,8 @@ Uses a completely different XML structure from other v2.0 alarm types:
   ``temporaryList``, or ``strangerList`` when the NVR group name
   is one of those lists. A custom group name stays on
   ``get_plate_group()`` and ``plate_list`` is None.
+- `target_id` _str_ - Detection tracking id from
+  ``licensePlateListInfo/item/targetId``. Empty when absent.
 
 <a id="viewtron.events.VehicleLPR.get_plate_number"></a>
 
@@ -701,7 +831,9 @@ correct parsed event object.
   - ``"metadata"`` — VideoMetadata (v1.x) or VideoMetadataV2 (v2.0).
   - ``"traject"`` — Traject. High-volume tracking data with target
   IDs, types, and bounding boxes.
-  - None — Keepalives, alarm status messages, unrecognized events.
+  - None — Keepalives, alarm status messages, VEHICE posts that
+  only contain ``vehiceRule`` (rule/zone config, no plate), and
+  unrecognized events.
   
   Every returned event has ``config_version`` (the post's config
   ``version`` attribute, for example ``"2.1.0"``) and ``format``

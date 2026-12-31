@@ -49,6 +49,14 @@ KEEPALIVE_XML = (
     '</config>'
 )
 
+VEHICE_RULE_XML = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<config version="1.7" xmlns="http://www.ipc.com/ver10">'
+    '<smartType type="openAlarmObj">VEHICE</smartType>'
+    '<vehiceRule><switch type="boolean">true</switch></vehiceRule>'
+    '</config>'
+)
+
 
 def _chunked_body(payload):
     data = payload.encode("utf-8")
@@ -204,4 +212,21 @@ class TestOnUnparsed:
         )
         _wait_until(lambda: raw)
         assert unparsed == []
+        assert events == []
+
+    def test_vehice_rule_reason(self, serve):
+        unparsed = []
+        events = []
+        server = serve(
+            on_event=lambda event, ip: events.append(event),
+            on_unparsed=lambda xml, ip, reason: unparsed.append(reason),
+        )
+        body = VEHICE_RULE_XML.encode("utf-8")
+        _post(
+            server.port,
+            body,
+            [("Content-Length", str(len(body))), ("Content-Type", "application/xml")],
+        )
+        _wait_until(lambda: unparsed)
+        assert unparsed == ["vehiceRule"]
         assert events == []

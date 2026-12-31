@@ -27,13 +27,16 @@ def on_event(event, client_ip):
         print(event.confidence)               # 0-100, e.g. 99.0
         print(event.plate_list)               # "whiteList" or None
         print(event.vehicle_color, event.vehicle_brand, event.vehicle_type)
+        print(event.get_ip_address())         # XML device IP when present
+        print(event.get_channel_id())         # camera or NVR channel
 
         # Images as decoded JPEG bytes — ready for saving, MQTT, notifications
         overview = event.get_source_image_bytes()   # full scene
         plate_crop = event.get_target_image_bytes() # plate closeup
 
 def on_unparsed(xml, client_ip, reason):
-    # reason is unknown-smartType, no-messageType, parse-error, or alarmStatus
+    # reason is unknown-smartType, no-messageType, parse-error,
+    # alarmStatus, or vehiceRule
     print(reason, client_ip)
 
 server = ViewtronServer(port=5050, on_event=on_event, on_unparsed=on_unparsed)
@@ -43,6 +46,10 @@ server.serve_forever()
 Every parsed event has `config_version` (the post's config version, such as `"1.7"` or `"2.1.0"`) and `format` (`"v1"` or `"v2"`). A version-2 post that uses an IPC smartType and has no `messageType` is parsed with the IPC classes. `smartType` matching ignores case when that is unambiguous. `VEHICLE` in a version-2 envelope is a plate event only when `licensePlateListInfo` is present; otherwise `on_unparsed` is called with `unknown-smartType`.
 
 `on_raw` is unchanged. The server reads `Transfer-Encoding: chunked` bodies and does not treat them as keepalives.
+
+`get_ip_address()` returns the address set with `set_ip_address()`, or the IP in the post XML when that element is present (`deviceInfo/ip` on NVR v2). Camera-direct events expose `get_channel_id()`. On an IPC LPR event, `get_plate_color()` is the raw `plateColor` value (a numeric code on current firmware; the color-name mapping is not documented). `get_target_types()` is still the camera capability list. `get_target_type()` is the type detected in this event. NVR intrusion events expose `get_event_id()`, `get_target_id()`, and `get_target_type()` (`person`, `car`, and similar words). NVR `VehicleLPR` events expose `get_target_id()`.
+
+A camera-direct `VEHICE` post that only contains `<vehiceRule>` (LPR rule or zone config, no plate) is not an LPR event. `ViewtronEvent` returns `None`, and `on_unparsed` receives reason `vehiceRule`. Placeholder image text in the public XML examples, such as `BASE64_JPEG_OVERVIEW_IMAGE`, does not count as an image.
 
 On an LPR event, `direction` is `"approach"`, `"away"`, or `None`. A post that says `leave` is `"away"`. `confidence` is a float from 0 to 100 (`PlateConfidence count="9900"` is `99.0`) or `None`. `plate_list` is `whiteList`, `blackList`, `temporaryList`, `strangerList`, or `None`. `vehicle_color`, `vehicle_brand`, `vehicle_type`, and `vehicle_model` come from the plate item's vehicle attributes when the post includes them. `get_plate_group()` still returns the raw group text, including a custom NVR group name. `get_time_stamp_formatted()` is the camera's event time. `currentTime` may be seconds, milliseconds, or microseconds.
 

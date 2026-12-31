@@ -62,6 +62,147 @@ def _xml_text(elem):
     return str(elem).strip()
 
 
+def _is_placeholder_image(text):
+    """True when image text is a documented fixture placeholder, not JPEG data.
+
+    Public examples replace base64 with strings such as
+    ``BASE64_JPEG_OVERVIEW_IMAGE``. Those values are not images.
+    """
+    value = str(text or '').strip()
+    return bool(value) and value.upper().startswith('BASE64')
+
+
+def _usable_image(elem):
+    """Return image text, or '' when the element is empty or a placeholder."""
+    if isinstance(elem, str):
+        text = elem.strip()
+    else:
+        text = _xml_text(elem)
+    if not text or _is_placeholder_image(text):
+        return ''
+    return text
+
+
+def _as_item_list(container):
+    """Return ``item`` children from a list-like XML node as a list."""
+    if not isinstance(container, dict):
+        return []
+    items = container.get('item', [])
+    if not isinstance(items, list):
+        items = [items] if items else []
+    return items
+
+
+def _first_item(container):
+    items = _as_item_list(container)
+    if items and isinstance(items[0], dict):
+        return items[0]
+    return {}
+
+
+def _count_attr(elem):
+    """Return a ``count`` attribute as a stripped string, or None."""
+    if not isinstance(elem, dict):
+        return None
+    count = elem.get('@count')
+    if count in (None, ''):
+        return None
+    return str(count).strip()
+
+
+def _ipc_xml_ip(config):
+    """Camera IP from an IPC post, or '' when the post has no address."""
+    if not isinstance(config, dict):
+        return ''
+    for key in ('ipAddress', 'ip'):
+        text = _xml_text(config.get(key))
+        if text:
+            return text
+    device_info = config.get('deviceInfo')
+    if isinstance(device_info, dict):
+        for key in ('ip', 'ipAddress'):
+            text = _xml_text(device_info.get(key))
+            if text:
+                return text
+    return ''
+
+
+def _ipc_channel_id(config):
+    """``channelId`` from an IPC post, or '' when the element is absent."""
+    if not isinstance(config, dict):
+        return ''
+    text = _xml_text(config.get('channelId'))
+    if text:
+        return text
+    device_info = config.get('deviceInfo')
+    if isinstance(device_info, dict):
+        return _xml_text(device_info.get('channelId'))
+    return ''
+
+
+def _ipc_detected_target_type(config):
+    """Detected target type from an IPC post, or '' when none is present.
+
+    Older firmware sends a numeric code in ``listInfo`` (``1`` person,
+    ``2`` car, ``4`` bike). Current LPR firmware may send a word such as
+    ``car``. The capability list in ``types/targetType`` is not used.
+    """
+    if not isinstance(config, dict):
+        return ''
+    found = ''
+    for item in _as_item_list(config.get('listInfo')):
+        if not isinstance(item, dict):
+            continue
+        target_data = item.get('targetImageData')
+        if isinstance(target_data, dict):
+            text = _xml_text(target_data.get('targetType'))
+            if text:
+                found = text
+        text = _xml_text(item.get('targetType'))
+        if text:
+            found = text
+    return found
+
+
+def _plate_color_raw(elem):
+    """Return IPC ``plateColor`` as the raw documented value.
+
+    Firmware stores a numeric code in the ``count`` attribute. The
+    code-to-color mapping is not documented, so the raw value is kept.
+    """
+    count = _count_attr(elem)
+    if count is not None:
+        return count
+    text = _xml_text(elem)
+    return text or None
+
+
+def _has_plate_number(config):
+    """True when an IPC VEHICE post includes a non-empty plate number."""
+    if not isinstance(config, dict):
+        return False
+    for item in _as_item_list(config.get('listInfo')):
+        if isinstance(item, dict) and _xml_text(item.get('plateNumber')):
+            return True
+    return False
+
+
+def _is_vehice_rule_only(config, alarm_type):
+    """True for a VEHICE post that only carries rule/zone config.
+
+    Some cameras send ``smartType`` VEHICE with a ``vehiceRule`` (or
+    ``vehicleRule``) block and no plate read. Those posts are not LPR
+    events.
+    """
+    if not alarm_type or str(alarm_type).casefold() not in ('vehice', 'vehicle'):
+        return False
+    if not isinstance(config, dict):
+        return False
+    if config.get('vehiceRule') is None and config.get('vehicleRule') is None:
+        return False
+    return not _has_plate_number(config)
+
+
 def _parse_event_time(time_text):
     """Return a datetime for a camera ``currentTime`` value.
 
@@ -220,13 +361,34 @@ class APIpost:
             self.time_stamp_formatted = _parse_event_time(time_text)
         except Exception:
             self.time_stamp_formatted = dt.now()
+        self.xml_ip = _ipc_xml_ip(config)
+        self.channel_id = _ipc_channel_id(config)
+        self.detected_target_type = _ipc_detected_target_type(config)
 
     def set_ip_address(self, ip_address):
         self.ip_address = ip_address
         return 1
 
     def get_ip_address(self):
-        return getattr(self, 'ip_address', 'Unknown')
+        """Returns the camera IP address.
+
+        ``set_ip_address()`` wins when the application has set a value.
+        Otherwise the address is taken from the post XML when present
+        (``ipAddress``, ``ip``, or ``deviceInfo/ip``). If neither is
+        available the result is ``"Unknown"``.
+        """
+        if hasattr(self, 'ip_address'):
+            return self.ip_address
+        xml_ip = getattr(self, 'xml_ip', '') or ''
+        return xml_ip or 'Unknown'
+
+    def get_channel_id(self):
+        """Returns the camera channel id from the post.
+
+        Direct camera posts carry ``channelId`` on the config element.
+        Returns an empty string when the element is absent.
+        """
+        return getattr(self, 'channel_id', '') or ''
 
     def get_alarm_types(self):
         return self.alarm_types
@@ -236,8 +398,24 @@ class APIpost:
         return self.alarm_description
 
     def get_target_types(self):
-        """Returns supported target types from the camera (person, car, motor)."""
+        """Returns the camera's supported target-type capability list.
+
+        Older firmware sends this as a comma-separated code list such as
+        ``"1,2,4"``. This is not the type detected in the current event.
+        Use ``get_target_type()`` for the detected type.
+        """
         return self.target_types
+
+    def get_target_type(self):
+        """Returns the detected target type from this event, if present.
+
+        Camera-direct posts put the detected type on the target crop.
+        Older firmware uses a numeric code (``1`` person, ``2`` car,
+        ``4`` bike). Current LPR firmware may send a word such as
+        ``car``. Returns an empty string when the post has no detected
+        type.
+        """
+        return getattr(self, 'detected_target_type', '') or ''
 
     def get_time_stamp_formatted(self):
         """Returns the camera event time as a string.
@@ -287,19 +465,35 @@ class APIpost:
     def source_image_exists(self):
         """Returns True if the event contains an overview/scene image.
 
+        Placeholder fixture text such as ``BASE64_JPEG_OVERVIEW_IMAGE``
+        does not count as an image.
+
         Returns:
             bool: True if a base64-encoded overview image is available.
         """
-        return getattr(self, 'has_source_image', False) and bool(getattr(self, 'source_image', ''))
+        image = getattr(self, 'source_image', '')
+        return (
+            getattr(self, 'has_source_image', False)
+            and bool(image)
+            and not _is_placeholder_image(image)
+        )
 
     def target_image_exists(self):
         """Returns True if the event contains a target crop image.
+
+        Placeholder fixture text such as ``BASE64_JPEG_PLATE_CROP`` does
+        not count as an image.
 
         Returns:
             bool: True if a base64-encoded target image is available
                 (plate crop for LPR, face crop for face detection).
         """
-        return getattr(self, 'has_target_image', False) and bool(getattr(self, 'target_image', ''))
+        image = getattr(self, 'target_image', '')
+        return (
+            getattr(self, 'has_target_image', False)
+            and bool(image)
+            and not _is_placeholder_image(image)
+        )
 
     def images_exist(self):
         """Returns True if the event contains any images.
@@ -503,6 +697,10 @@ class LPR(APIpost):
         vehicle_model (str or None): ``carAttr/model`` when present.
         plate_list (str or None): ``whiteList``, ``blackList``,
             ``temporaryList``, ``strangerList``, or None.
+        plate_color (str or None): Raw ``plateColor`` value. Current
+            firmware stores a numeric code in the ``count`` attribute
+            (for example ``"3"``). The code-to-color mapping is not
+            documented, so the raw value is kept.
 
     Example:
         event = ViewtronEvent(xml_body)
@@ -524,6 +722,7 @@ class LPR(APIpost):
         self.vehicle_type = None
         self.vehicle_model = None
         self.plate_list = None
+        self.plate_color = None
         list_info = config.get('listInfo', {})
         items = list_info.get('item', [])
         if not isinstance(items, list):
@@ -551,6 +750,7 @@ class LPR(APIpost):
                 self.vehicle_type = _optional_text(car_attr.get('type'))
                 self.vehicle_brand = _optional_text(car_attr.get('brand'))
                 self.vehicle_model = _optional_text(car_attr.get('model'))
+            self.plate_color = _plate_color_raw(plate_item.get('plateColor'))
         # ===============================================================================
 
         self.has_source_image = self.has_target_image = False
@@ -613,6 +813,17 @@ class LPR(APIpost):
         """
         return self.vehicleListType or ""
 
+    def get_plate_color(self):
+        """Returns the raw IPC plate color value.
+
+        Current firmware sends a numeric code in ``plateColor``'s
+        ``count`` attribute, not a color name. The mapping from that
+        code to a color is not documented, so this method returns the
+        raw value (for example ``"3"``). Returns an empty string when
+        the field is absent.
+        """
+        return self.plate_color or ""
+
 
 # ====================== NVR v2.0 FORMAT ======================
 # NVRs send a completely different XML structure than IPC v1.x cameras.
@@ -650,9 +861,10 @@ class APIpostV2:
         device_name = device_info.get('deviceName', 'Unknown Camera')
         # CDATA values come through as plain strings in xmltodict
         self.ip_cam = str(device_name) if device_name else 'Unknown Camera'
-        self.device_ip = str(device_info.get('ip', ''))
-        self.device_mac = str(device_info.get('mac', ''))
-        self.channel_id = str(device_info.get('channelId', ''))
+        self.device_ip = _xml_text(device_info.get('ip'))
+        self.device_mac = _xml_text(device_info.get('mac'))
+        self.channel_id = _xml_text(device_info.get('channelId'))
+        self.xml_ip = self.device_ip
 
         # === ALARM TYPE ===
         self.alarm_type = str(config.get('smartType', '')).strip()
@@ -691,9 +903,19 @@ class APIpostV2:
         items = target_list.get('item', []) if isinstance(target_list, dict) else []
         if not isinstance(items, list):
             items = [items] if items else []
+        self.event_id = ''
+        self.target_id = ''
+        self.target_type = ''
+        event_item = _first_item(config.get('eventInfo'))
+        if event_item:
+            self.event_id = _xml_text(event_item.get('eventId'))
+            self.target_id = _xml_text(event_item.get('targetId'))
         if items:
             first_item = items[0]
             if isinstance(first_item, dict):
+                if not self.target_id:
+                    self.target_id = _xml_text(first_item.get('targetId'))
+                self.target_type = _xml_text(first_item.get('targetType'))
                 target_data = first_item.get('targetImageData', {})
                 length = target_data.get('targetBase64Length', '0')
                 if isinstance(length, dict):
@@ -711,7 +933,16 @@ class APIpostV2:
         return 1
 
     def get_ip_address(self):
-        return getattr(self, 'ip_address', 'Unknown')
+        """Returns the NVR or camera IP address.
+
+        ``set_ip_address()`` wins when the application has set a value.
+        Otherwise the address is taken from ``deviceInfo/ip`` in the
+        post. If neither is available the result is ``"Unknown"``.
+        """
+        if hasattr(self, 'ip_address'):
+            return self.ip_address
+        xml_ip = getattr(self, 'device_ip', '') or getattr(self, 'xml_ip', '') or ''
+        return xml_ip or 'Unknown'
 
     def get_alarm_type(self):
         return self.alarm_type
@@ -735,10 +966,33 @@ class APIpostV2:
         return ""
 
     def source_image_exists(self):
-        return self.has_source_image and bool(self.source_image)
+        return (
+            self.has_source_image
+            and bool(self.source_image)
+            and not _is_placeholder_image(self.source_image)
+        )
 
     def target_image_exists(self):
-        return self.has_target_image and bool(self.target_image)
+        return (
+            self.has_target_image
+            and bool(self.target_image)
+            and not _is_placeholder_image(self.target_image)
+        )
+
+    def get_event_id(self):
+        """Returns the NVR event id from ``eventInfo``, or empty string."""
+        return getattr(self, 'event_id', '') or ''
+
+    def get_target_id(self):
+        """Returns the detected target id, or empty string."""
+        return getattr(self, 'target_id', '') or ''
+
+    def get_target_type(self):
+        """Returns the detected target type word, such as ``person`` or ``car``.
+
+        Returns an empty string when the post has no target type.
+        """
+        return getattr(self, 'target_type', '') or ''
 
     def images_exist(self):
         return self.source_image_exists() or self.target_image_exists()
@@ -842,6 +1096,8 @@ class VehicleLPR(APIpostV2):
             ``temporaryList``, or ``strangerList`` when the NVR group name
             is one of those lists. A custom group name stays on
             ``get_plate_group()`` and ``plate_list`` is None.
+        target_id (str): Detection tracking id from
+            ``licensePlateListInfo/item/targetId``. Empty when absent.
     """
     def __init__(self, post_body):
         json = xmltodict.parse(post_body)
@@ -873,6 +1129,7 @@ class VehicleLPR(APIpostV2):
         if items:
             first_item = items[0]
             if isinstance(first_item, dict):
+                self.target_id = _xml_text(first_item.get('targetId'))
                 # Plate number and color
                 plate_attr = first_item.get('licensePlateAttribute', {})
                 if plate_attr:
@@ -1257,7 +1514,9 @@ def ViewtronEvent(post_body):
         - ``"metadata"`` — VideoMetadata (v1.x) or VideoMetadataV2 (v2.0).
         - ``"traject"`` — Traject. High-volume tracking data with target
           IDs, types, and bounding boxes.
-        - None — Keepalives, alarm status messages, unrecognized events.
+        - None — Keepalives, alarm status messages, VEHICE posts that
+          only contain ``vehiceRule`` (rule/zone config, no plate), and
+          unrecognized events.
 
         Every returned event has ``config_version`` (the post's config
         ``version`` attribute, for example ``"2.1.0"``) and ``format``
@@ -1337,9 +1596,9 @@ def _classify_post(post_body):
     """Return ``(event, reason)``.
 
     ``reason`` is None for a parsed event or a keepalive. Otherwise it is
-    one of ``unknown-smartType``, ``no-messageType``, ``parse-error``, or
-    ``alarmStatus``. ``ViewtronEvent`` returns only the event.
-    ``ViewtronServer`` passes ``reason`` to ``on_unparsed``.
+    one of ``unknown-smartType``, ``no-messageType``, ``parse-error``,
+    ``alarmStatus``, or ``vehiceRule``. ``ViewtronEvent`` returns only
+    the event. ``ViewtronServer`` passes ``reason`` to ``on_unparsed``.
     """
     if not post_body or '<?xml' not in post_body:
         return None, None
@@ -1373,6 +1632,8 @@ def _classify_post(post_body):
             # camera layout inside a 2.x envelope.
             alarm_type = _ipc_alarm_type(config)
             if not msg_text and alarm_type:
+                if _is_vehice_rule_only(config, alarm_type):
+                    return None, 'vehiceRule'
                 key = _ipc_key_without_message_type(alarm_type)
                 if key is not None:
                     return _build_ipc_event(post_body, key), None
@@ -1396,6 +1657,8 @@ def _classify_post(post_body):
     alarm_type = _ipc_alarm_type(config)
     if alarm_type is None or alarm_type == '':
         return None, None
+    if _is_vehice_rule_only(config, alarm_type):
+        return None, 'vehiceRule'
     key = _lookup_ci(_IPC_CLASS_LOOKUP, alarm_type)
     if key is None:
         return None, 'unknown-smartType'
