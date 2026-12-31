@@ -69,7 +69,7 @@ class TestLPR:
         assert event.get_alarm_description() == "License Plate Detection"
 
     def test_plate_number(self, event):
-        assert event.get_plate_number() == "ABC1234"
+        assert event.get_plate_number() == "IB36NL"
 
     def test_plate_group(self, event):
         assert event.get_plate_group() == "whiteList"
@@ -363,7 +363,7 @@ class TestViewtronEvent:
         assert event is not None
         assert event.category == "lpr"
         assert event.get_alarm_type() == "VEHICE"
-        assert event.get_plate_number() == "ABC1234"
+        assert event.get_plate_number() == "IB36NL"
         assert event.get_plate_group() == "whiteList"
 
     def test_lpr_nvr(self):
@@ -653,7 +653,7 @@ class TestDefensiveRouting:
         assert reason is None
         assert isinstance(event, LPR)
         assert event.category == "lpr"
-        assert event.get_plate_number() == "ABC1234"
+        assert event.get_plate_number() == "IB36NL"
         assert event.get_plate_group() == "whiteList"
         assert event.format == "v2"
         assert event.config_version == "2.1.0"
@@ -719,13 +719,13 @@ class TestDefensiveRouting:
 
     def test_lowercase_ipc_smart_type_keeps_the_same_class(self):
         xml = load_fixture("ipc-v1x", "lpr.xml").replace(
-            ">VEHICE<", ">vehice<", 1
+            ">VEHICE</smartType>", ">vehice</smartType>", 1
         )
         event, reason = _classify_post(xml)
         assert reason is None
         assert isinstance(event, LPR)
         assert event.get_alarm_type() == "vehice"
-        assert event.get_plate_number() == "ABC1234"
+        assert event.get_plate_number() == "IB36NL"
         assert event.get_alarm_description() == "License Plate Detection"
 
 
@@ -793,16 +793,17 @@ class TestIpcV21Fixtures:
         assert approach.direction == "approach"
         assert unknown.direction is None
 
-    def test_older_ipc_plate_has_list_without_direction(self):
+    def test_public_ipc_plate_example_includes_direction_and_vehicle(self):
         event = ViewtronEvent(load_fixture("ipc-v1x", "lpr.xml"))
+        assert event.get_plate_number() == "IB36NL"
         assert event.get_plate_group() == "whiteList"
         assert event.plate_list == "whiteList"
-        assert event.direction is None
-        assert event.confidence is None
-        assert event.vehicle_color is None
-        assert event.vehicle_brand is None
-        assert event.vehicle_type is None
-        assert event.vehicle_model is None
+        assert event.direction == "approach"
+        assert event.confidence == 99.0
+        assert event.vehicle_color == "white"
+        assert event.vehicle_brand == "Toyota"
+        assert event.vehicle_type == "saloon car"
+        assert event.vehicle_model == "Toyota_Camry"
 
     def test_nvr_vehicle_fields_keep_getters(self):
         event = ViewtronEvent(load_fixture("nvr-v2", "vehicle-lpr.xml"))
@@ -850,3 +851,126 @@ class TestIpcV21Fixtures:
         event, reason = _classify_post(load_local("ipc-v2.1", filename))
         assert event is None
         assert reason == "alarmStatus"
+
+
+# ====================== Lab parsing gaps (NVR v2 / camera-direct) ======================
+
+
+class TestNvrXmlIpFallback:
+    def test_nvr_plate_falls_back_to_deviceinfo_ip(self):
+        event = ViewtronEvent(load_local("nvr-v2", "vehicle-lpr-1.4.14.xml"))
+        assert isinstance(event, VehicleLPR)
+        assert event.get_ip_address() == "192.0.2.10"
+        assert event.device_ip == "192.0.2.10"
+
+    def test_nvr_intrusion_falls_back_to_deviceinfo_ip(self):
+        event = ViewtronEvent(load_local("nvr-v2", "region-intrusion.xml"))
+        assert isinstance(event, RegionIntrusion)
+        assert event.get_ip_address() == "192.0.2.60"
+
+    def test_set_ip_address_overrides_xml_ip(self):
+        event = ViewtronEvent(load_local("nvr-v2", "vehicle-lpr-1.4.14.xml"))
+        event.set_ip_address("203.0.113.10")
+        assert event.get_ip_address() == "203.0.113.10"
+
+    def test_ipc_falls_back_to_xml_ip_when_present(self):
+        xml = load_local("ipc-v1x", "lpr.xml").replace(
+            '<channelId type="uint32">1</channelId>',
+            '<channelId type="uint32">1</channelId>'
+            '<ipAddress type="string">192.0.2.100</ipAddress>',
+        )
+        event = ViewtronEvent(xml)
+        assert isinstance(event, LPR)
+        assert event.get_ip_address() == "192.0.2.100"
+
+    def test_ipc_without_xml_ip_stays_unknown_until_set(self):
+        event = ViewtronEvent(load_local("ipc-v1x", "lpr.xml"))
+        assert event.get_ip_address() == "Unknown"
+
+
+class TestNvrIntrusionAndPlateIds:
+    def test_region_intrusion_event_target_and_type(self):
+        event = ViewtronEvent(load_local("nvr-v2", "region-intrusion.xml"))
+        assert isinstance(event, RegionIntrusion)
+        assert event.category == "intrusion"
+        assert event.get_event_id() == "916"
+        assert event.get_target_id() == "716"
+        assert event.get_target_type() == "person"
+        assert event.get_channel_id() == "1"
+
+    def test_nvr_plate_exposes_target_id(self):
+        event = ViewtronEvent(load_local("nvr-v2", "vehicle-lpr-1.4.14.xml"))
+        assert isinstance(event, VehicleLPR)
+        assert event.get_plate_number() == "IB36NL"
+        assert event.get_target_id() == "5"
+        assert event.get_channel_id() == ""
+
+
+class TestCameraDirectChannelPlateColorAndTarget:
+    def test_lpr_channel_plate_color_and_detected_type(self):
+        event = ViewtronEvent(load_local("ipc-v1x", "lpr.xml"))
+        assert isinstance(event, LPR)
+        assert event.get_plate_number() == "IB36NL"
+        assert event.get_channel_id() == "1"
+        assert event.get_plate_color() == "3"
+        assert event.plate_color == "3"
+        assert event.get_target_type() == "car"
+
+    def test_local_v21_plate_keeps_numeric_plate_color(self):
+        event = ViewtronEvent(load_local("ipc-v2.1", "plate-ib36nl.xml"))
+        assert event.get_channel_id() == "1"
+        assert event.get_plate_color() == "3"
+        assert event.get_target_type() == "car"
+
+    def test_perimeter_capability_list_is_unchanged(self):
+        event = ViewtronEvent(load_local("ipc-v1x", "perimeter-intrusion.xml"))
+        assert isinstance(event, IntrusionDetection)
+        caps = event.get_target_types()
+        if isinstance(caps, dict):
+            assert caps.get("#text") == "1,2,4"
+        else:
+            assert caps == "1,2,4"
+        assert event.get_target_type() == "1"
+        assert event.get_channel_id() == ""
+
+
+class TestVehiceRuleOnlyPosts:
+    def test_rule_only_post_is_not_an_lpr_event(self):
+        xml = load_local("ipc-v1x", "vehice-rule.xml")
+        assert ViewtronEvent(xml) is None
+        event, reason = _classify_post(xml)
+        assert event is None
+        assert reason == "vehiceRule"
+
+    def test_rule_block_with_a_plate_is_still_lpr(self):
+        xml = load_local("ipc-v1x", "lpr.xml").replace(
+            "</listInfo>",
+            "</listInfo><vehiceRule><switch>true</switch></vehiceRule>",
+        )
+        event, reason = _classify_post(xml)
+        assert reason is None
+        assert isinstance(event, LPR)
+        assert event.get_plate_number() == "IB36NL"
+
+
+class TestPlaceholderImages:
+    def test_nvr_placeholder_base64_is_not_an_image(self):
+        event = ViewtronEvent(load_local("nvr-v2", "region-intrusion.xml"))
+        assert event.source_image_exists() is False
+        assert event.target_image_exists() is False
+        assert event.images_exist() is False
+        assert event.get_source_image() is None
+        assert event.get_target_image() is None
+
+    def test_ipc_placeholder_base64_is_not_an_image(self):
+        event = ViewtronEvent(load_local("ipc-v1x", "lpr.xml"))
+        assert event.source_image_exists() is False
+        assert event.target_image_exists() is False
+        assert event.images_exist() is False
+
+    def test_real_base64_still_counts_as_an_image(self):
+        event = ViewtronEvent(load_local("ipc-v2.1", "plate-ib36nl.xml"))
+        assert event.source_image_exists() is True
+        assert event.target_image_exists() is True
+        assert event.get_source_image_bytes()
+        assert event.get_target_image_bytes()

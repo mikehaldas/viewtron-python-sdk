@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- IPC v1.x: VEHICE post that carries only LPR rule/zone config.
+     There is no listInfo plate read and no plate crop. This is not an
+     LPR detection event. Device identity uses documentation placeholders. -->
+<config version="1.7" xmlns="http://www.ipc.com/ver10">
+    <smartType type="openAlarmObj">VEHICE</smartType>
+    <currentTime type="tint64">1785000000123456</currentTime>
+    <mac type="string"><![CDATA[00:00:00:00:00:00]]></mac>
+    <sn type="string"><![CDATA[SERIALNUMBER]]></sn>
+    <deviceName type="string"><![CDATA[LPR Camera]]></deviceName>
+    <channelId type="uint32">1</channelId>
+    <vehiceRule>
+        <switch type="boolean">true</switch>
+        <regionInfo type="list" count="1">
+            <item>
+                <X1 type="uint32">375</X1>
+                <Y1 type="uint32">2866</Y1>
+                <X2 type="uint32">9625</X2>
+                <Y2 type="uint32">8800</Y2>
+            </item>
+        </regionInfo>
+    </vehiceRule>
+</config>

@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+Parser fixes for NVR-forwarded posts and camera-direct LPR. Package
+version stays 1.4.1. This is not a release.
+
+### Added
+
+- **NVR v2 intrusion fields.** `get_event_id()`, `get_target_id()`, and
+  `get_target_type()` on NVR events. Intrusion posts such as
+  `RegionIntrusion` carry `eventId` and `targetId` in `eventInfo`, and
+  a target type word such as `person` or `car` in `targetListInfo`.
+- **NVR v2 plate `targetId`.** `VehicleLPR.get_target_id()` reads
+  `licensePlateListInfo/item/targetId`.
+- **Camera-direct `channelId`.** `get_channel_id()` on IPC v1.x events.
+- **Camera-direct plate color.** `LPR.get_plate_color()` returns the raw
+  `plateColor` value. Current firmware stores a numeric code in the
+  `count` attribute. The code-to-color mapping is not documented, so
+  the raw value is kept.
+- **Detected target type.** `get_target_type()` returns the type
+  detected in the current event. `get_target_types()` still returns the
+  camera capability list.
+
+### Fixed
+
+- **XML IP fallback.** `get_ip_address()` returns the address from the
+  post when `deviceInfo/ip` (NVR v2) or an IPC IP element is present.
+  `set_ip_address()` still overrides that value. Without either, the
+  result remains `"Unknown"`.
+- **VEHICE rule-only posts.** A `VEHICE` post that only contains
+  `<vehiceRule>` (rule/zone config, no plate) is not parsed as an LPR
+  event with an empty plate. `ViewtronEvent` returns `None`, and
+  `on_unparsed` is called with reason `vehiceRule`.
+- **Placeholder images.** Fixture text such as
+  `BASE64_JPEG_OVERVIEW_IMAGE` does not count as an image when
+  `source_image_exists()` or `target_image_exists()` is checked.
+
 ## 1.4.1 — 2026-10-08
 
 Documentation only. No functional code changes.

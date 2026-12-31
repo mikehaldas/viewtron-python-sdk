@@ -184,6 +184,8 @@ class ViewtronServer:
               messageType and is not an IPC-style body
             - ``"parse-error"`` — the body is not well-formed XML
             - ``"alarmStatus"`` — an alarm on/off status post
+            - ``"vehiceRule"`` — a VEHICE post that only contains
+              ``vehiceRule`` (LPR rule/zone config) and no plate read
 
         Chunked request bodies (``Transfer-Encoding: chunked``) are
         decoded. A chunked POST is never treated as the empty-body
